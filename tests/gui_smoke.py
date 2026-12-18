@@ -603,6 +603,26 @@ def main() -> int:
         root.update()
         assert application._realtime_window is None
 
+        # 2.10.1：置顶开关是右上角的别针按钮（状态写进配置，并能应用到窗口）
+        assert bool(application.topmost_var.get()) is False
+        assert not bool(root.attributes("-topmost")), "topmost should be off by default"
+        root.update()
+        assert application.pin_btn.winfo_ismapped(), "pin button should be on the top bar"
+        pin_right = application.pin_btn.winfo_rootx() + application.pin_btn.winfo_width()
+        collapse_right = (
+            application.collapse_btn.winfo_rootx() + application.collapse_btn.winfo_width()
+        )
+        assert pin_right >= collapse_right, "pin button should sit at the far right of the top bar"
+        application.pin_btn._clicked(None)
+        root.update()
+        assert bool(root.attributes("-topmost")), "topmost should follow the pin button"
+        assert application.cfg.get("always_on_top") is True
+        assert bool(application.topmost_var.get()) is True
+        application.pin_btn._clicked(None)
+        root.update()
+        assert not bool(root.attributes("-topmost"))
+        assert application.cfg.get("always_on_top") is False
+
         application._on_close()
         application = None
 
@@ -613,6 +633,10 @@ def main() -> int:
         assert b"DATA:" in data
         images = glob.glob(os.path.join(temp_dir, "**", "plot_*.png"), recursive=True)
         assert images, "auto-saved plot image missing"
+        # 2.10.0：默认不再为每个日志写 .meta.json
+        assert (
+            glob.glob(os.path.join(temp_dir, "**", "*.meta.json"), recursive=True) == []
+        ), "meta.json should not be written by default"
         normalized_images = [path.replace("\\", "/") for path in images]
         assert any(
             re.search(r"/\d{4}-\d{2}/plot_[^/]+\.png$", path)

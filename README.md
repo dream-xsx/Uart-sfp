@@ -1,4 +1,4 @@
-# 串口调试助手 · Uart-sfp v2.8.0
+# 串口调试助手 · Uart-sfp v2.10.1
 
 面向 **“关键字 + 多曲线 + 提醒记录”** 的轻量串口监视工具（软件名 **Uart-sfp**）。
 Python + Tkinter 实现，只依赖 `pyserial`，不使用 matplotlib / numpy / PyQt。
@@ -47,7 +47,9 @@ Python + Tkinter 实现，只依赖 `pyserial`，不使用 matplotlib / numpy / 
 | 大日志导入 | 导入时临时放大点数上限，结束后按整段时间等间隔降采样，不再只剩后半段 |
 | 拖放导入 | 把 `.txt` 日志文件拖到绘图框或 log框即可导入（也兼容旧版 `.log`）；拖放路径只入队，由主线程处理，不会卡死 |
 | 实时数据显示 | “☰ 菜单 → 实时数据显示…”打开非模态小窗口，按关键字显示当前值和更新时间，超过 3 秒没更新自动变灰 |
+| 窗口置顶 | 主界面右上角的别针按钮：点一下主窗口浮在其他窗口之上（按钮变蓝），再点一下取消；状态写进配置，下次启动恢复（默认关闭） |
 | 日志归档 | `logs/年-月/` 每月一个文件夹，保存日志和结束图片 |
+| 日志元数据 | 默认不再为每个日志另写 `.meta.json`；需要时在菜单勾选“同时保存日志元数据 (.meta.json)”，记下串口参数、关键字规则和起止时间 |
 | 日志时间戳 | 保存的日志与 log 框每行前面自动加 `[HH:MM:SS.mmm]`（毫秒），连续多行按各自到达时间依次取值，正常速率下不会挤成同一时刻 |
 | 默认保存日志 | 打开串口就开始保存日志，不需要先点“开始”绘图（菜单可关） |
 | 图片 | 右键复制、另存为 PNG；结束绘图自动保存 |
@@ -272,7 +274,7 @@ T    = 1 / (1/T25 + ln(R/R25) / B) - 273.15
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `app_version` | `2.8.0` | 软件版本 |
+| `app_version` | `2.10.1` | 软件版本 |
 | `port` | 空 | 上次串口 |
 | `baud` | `256000` | 波特率或“自动识别”；识别后写回 |
 | `keyword_rules` | `DATA:` / Y1 / 显示 | 关键字、纵轴组、颜色、是否显示 |
@@ -280,9 +282,11 @@ T    = 1 / (1/T25 + ln(R/R25) / B) - 273.15
 | `encoding` | `UTF-8` | log框解码方式 |
 | `timestamps` | `true` | log框是否显示行时间戳 |
 | `autoscroll` | `true` | 是否自动滚到底部 |
+| `always_on_top` | `false` | 主窗口是否始终置顶（右上角别针按钮） |
 | `log_dir` | `logs` | 日志保存目录 |
 | `log_always` | `true` | 打开串口就保存日志（不绘图也保存） |
 | `log_timestamps` | `true` | 保存的日志每行加 `[HH:MM:SS.mmm]` 时间戳 |
+| `log_meta` | `false` | 是否给每个日志另存 `.meta.json` 元数据（菜单可开关） |
 | `ntc_enabled` | `false` | 是否把某个关键字的数值当采样电压换算成温度绘图 |
 | `ntc_keyword` | 空 | 采样电压所在的关键字，例如 `ntc_mv` |
 | `ntc_label` | `NTC 温度` | 换算后曲线的图例名称 |
@@ -349,7 +353,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
 ```
 
 输出：`dist\Uart-sfp.exe`（被占用时是 `dist\Uart-sfp_<版本>_new.exe`），
-文件版本 2.8.0（旧的 `dist\SerialScope.exe` 不受影响）。
+文件版本 2.10.1（旧的 `dist\SerialScope.exe` 不受影响）。
 打包全程使用 `dist_build\` 作临时目录，不会碰正在运行的 exe，
 所以改代码、重新打包时都不需要先关掉现场正在使用的助手。
 需要回退时，把 `dist\backup\` 里对应版本的 exe 复制回 `dist\Uart-sfp.exe` 即可。
@@ -398,7 +402,7 @@ python _bench_stress.py 5000 5 burst
 ### 日常上传
 
 ```bat
-publish.bat "2.9.0: 新增 XXX，修复 YYY"
+publish.bat "2.10.1: 新增 XXX，修复 YYY"
 ```
 
 它会依次：跑单元测试（不过就中止）→ `git add -A` → 提交（没有改动就跳过）→
@@ -411,7 +415,7 @@ publish.bat "2.9.0: 新增 XXX，修复 YYY"
 安装了 [GitHub CLI](https://cli.github.com/) 的话：
 
 ```bat
-gh release create v2.8.0 dist\Uart-sfp_2.8.0.exe --title "Uart-sfp 2.8.0" --notes-file RELEASE_NOTES.md
+gh release create v2.10.1 dist\Uart-sfp_2.10.1.exe --title "Uart-sfp 2.10.1" --notes-file dist\RELEASE_NOTES_2.10.1.md
 ```
 
 ## 常见问题

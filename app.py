@@ -65,6 +65,11 @@ IS_FROZEN = getattr(sys, "frozen", False)
 # 源码调试版和打包后的正式版完全分开：配置文件名、默认日志目录、窗口标题
 # 都不一样，改代码时不会动到正在使用的旧版本配置和日志。
 DEV_MODE = not IS_FROZEN
+# 测试用调试实例：设置环境变量 UARTXSX_DEBUG=1 启动（见 run_debug.bat），
+# 使用独立的配置/日志目录和窗口标题，不会碰到正在运行的正式版或源码调试版。
+DEBUG_MODE = os.environ.get("UARTXSX_DEBUG", "").strip().lower() in (
+    "1", "true", "yes", "on",
+) or "debug" in os.path.basename(sys.executable).lower()
 if IS_FROZEN:
     # PyInstaller onefile 的 __file__ 位于临时解包目录，配置/日志应放在 exe 旁边
     APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
@@ -73,15 +78,21 @@ else:
 RESOURCE_DIR = getattr(sys, "_MEIPASS", APP_DIR)
 APP_NAME = "Uart-sfp"
 CONFIG_PATH = os.path.join(
-    APP_DIR, "config.json" if IS_FROZEN else "config.dev.json"
+    APP_DIR,
+    "config.debug.json"
+    if DEBUG_MODE
+    else ("config.json" if IS_FROZEN else "config.dev.json"),
 )
 ICON_PATH = os.path.join(RESOURCE_DIR, "app.ico")
 AUTO_TEXT = "自动识别"
 MANUAL_TEXT = "手动输入…"
-APP_VERSION = "2.8.0"
-WINDOW_TITLE = "%s v%s%s" % (
-    APP_NAME, APP_VERSION, "  ·  源码调试" if DEV_MODE else ""
-)
+APP_VERSION = "2.10.1"
+if DEBUG_MODE:
+    WINDOW_TITLE = "%s v%s  ·  调试版 [DEBUG]" % (APP_NAME, APP_VERSION)
+elif DEV_MODE:
+    WINDOW_TITLE = "%s v%s  ·  源码调试" % (APP_NAME, APP_VERSION)
+else:
+    WINDOW_TITLE = "%s v%s" % (APP_NAME, APP_VERSION)
 # log 框默认配色（菜单“log 框显示”里可改，改完存进配置）
 LOG_FONT_DEFAULT = 10
 LOG_FG_DEFAULT = "#1f2937"
@@ -143,6 +154,8 @@ DEFAULTS: Dict[str, object] = {
     "channels": 8,
     "encoding": "UTF-8",
     "autoscroll": True,
+    # 主窗口是否始终显示在其他窗口之上（默认关闭）
+    "always_on_top": False,
     "timestamps": True,
     "alert_keywords": ["exp:"],
     "log_dir": "logs",
@@ -159,6 +172,8 @@ DEFAULTS: Dict[str, object] = {
     "log_always": True,
     # 保存的日志每行加 [HH:MM:SS.mmm] 时间戳
     "log_timestamps": True,
+    # 是否为每个日志文件另存一份 .meta.json 元数据（默认关闭）
+    "log_meta": False,
     # NTC 关键字换算：把某个关键字后面的数值当作采样电压(mV)，
     # 用下面的电路参数换算成温度(℃)后再画曲线。
     "ntc_enabled": False,
@@ -180,15 +195,19 @@ DEFAULTS: Dict[str, object] = {
     "qi_ask_tag": "ASK",
     "qi_fsk_tag": "FSK",
     "qi_default_dir": "auto",
-    # 抓包起始处可能是半包或非 Qi 数据：忽略第一条能识别的报文
+    # 抓包行首可能多一个序号/长度字节：忽略关键字后的第一个数字
     "qi_ignore_first": False,
+    # 协议类型：bpp（BPP/EPP）或 mpp（MPP，头表与释义不同）
+    "qi_protocol": "auto",
 }
 
-if DEV_MODE:
+if DEBUG_MODE:
+    DEFAULTS["log_dir"] = "logs-debug"
+elif DEV_MODE:
     # 源码调试默认写到 logs-dev，避免和正式版日志混在一起
     DEFAULTS["log_dir"] = "logs-dev"
 
-HELP_TEXT = """Uart-sfp 串口调试助手 v2.8.0
+HELP_TEXT = """Uart-sfp 串口调试助手 v2.10.1
 
 一、连接与绘图
 1. 左上角选择串口（没有硬件时可选 DEMO 模拟数据）。
@@ -218,6 +237,8 @@ HELP_TEXT = """Uart-sfp 串口调试助手 v2.8.0
 8. 菜单“实时数据显示…”打开一个独立小窗口，按关键字列出当前值和更新时间；
    它不抢焦点，主界面照常缩放、滚动、开菜单，关掉它也不影响采集。
    某个关键字超过 3 秒没有新数据时，那一行会变灰，方便看出是哪路断流。
+9. 主界面右上角的别针按钮用于“窗口始终置顶”：点一下变蓝，主窗口浮在其他
+   窗口上面；再点一下取消。状态写入配置，下次启动自动恢复，默认关闭。
 
 二、曲线关键字（☰ 菜单 → 曲线关键字设置…）
 设备按行发送，关键字后面的第一个数字会被提取成曲线：
@@ -296,7 +317,8 @@ HELP_TEXT = """Uart-sfp 串口调试助手 v2.8.0
   一个日志文件，方便按会话分档。同一个文件会一直写下去（不再每小时切分），
   直到关闭串口/结束程序；只有单个文件超过 max_log_mb 时才续一个新文件：
       logs/2026-11/端口_日期_时分秒.txt
-  只按月份分文件夹（一个月一个目录）；同目录 .meta.json 记录串口参数、
+  只按月份分文件夹（一个月一个目录）。默认不再为每个日志另存 .meta.json；
+  需要时在菜单勾选“同时保存日志元数据 (.meta.json)”，记录串口参数、
   关键字规则和起止时间。
 - 保存的日志每行前面自动加 [时:分:秒.毫秒] 时间戳，事后导入时 X 轴
   直接用日志里的真实时间；要原始字节可在 config.json 里把 log_timestamps
@@ -332,10 +354,19 @@ HELP_TEXT = """Uart-sfp 串口调试助手 v2.8.0
   RP 接收功率原始值、CHS 充电百分比、FOD 异物检测频率等）；带校验和的
   报文会提示校验和是否正确，现场抓包常见的“头+数据、无校验和”也能
   解析，单字节 FF/00/55/33 会按发射端响应模式（ACK/NAK/ND/ATN）解释。
-- 抓包起始可能是半包或干扰数据：在 QI 设置里勾选“忽略收到的第一条
-  报文”，第一个能识别的报文只显示“已忽略首条报文”，从第二包开始翻译。
-- ☰ 菜单 → QI 解析日志…（文件 / 当前 log 框）可以选择日志文件，或直接
-  解析当前 log 框已收到的内容，结果窗口显示统计并可复制、保存为 txt。
+- 若抓包工具在关键字后多带了一个序号/长度字节（例如“Rx: 07 05 55”
+  里的 07 不是 Qi 数据），在 QI 设置里勾选“忽略关键字后的第一个数字”，
+  每行会先丢掉这个字节；随后只解析一条报文，避免开头字节被误当成
+  下一条报文而出现两份结果。
+- 协议类型默认“自动识别”：先按报文头判断是 BPP/EPP 还是 MPP，现场常见
+  的 MPP 报文头（0x19、0x88、0x28、0x58 等）会自动按 MPP 解析；也可以
+  固定选 BPP/EPP 或 MPP（例如 0x84 在 BPP 是专有报文、在 MPP 是 ECAP）。
+- 手机端抓包行“ch:0030 88 00 31 A9…”“id:71 22 00…”没有 ASK/FSK 标识，
+  会去掉 ch:/id: 前缀后按报文头自动判断方向。
+- 报文被截断（长度不足）时按已有字节解析，并在末尾标注“数据不完整
+  （收到 x/y 字节）”，不会整条丢弃。
+- ☰ 菜单 → QI 无线充电协议解析…（设置窗口）里点“解析日志…”，可以选择
+  日志文件，或直接解析当前 log 框；结果窗口显示统计并可复制、保存为 txt。
 - 只影响 log 框显示：绘图、日志文件、提醒框仍按原始数据工作。
 - 右侧 log 框标题旁的“QI 解析：开/关”按钮可以随时开关，设置自动保存。
 """
@@ -470,8 +501,10 @@ def load_config() -> Dict[str, object]:
         (rule.start_channel + rule.channels - 1 for rule in rules), default=4
     )
     data["timestamps"] = bool(data.get("timestamps", False))
+    data["always_on_top"] = bool(data.get("always_on_top", False))
     data["log_always"] = bool(data.get("log_always", True))
     data["log_timestamps"] = bool(data.get("log_timestamps", True))
+    data["log_meta"] = bool(data.get("log_meta", False))
     data["ntc_enabled"] = bool(data.get("ntc_enabled", False))
     data["ntc_keyword"] = str(data.get("ntc_keyword") or "").strip()
     data["ntc_label"] = str(data.get("ntc_label") or "").strip() or "NTC 温度"
@@ -482,6 +515,8 @@ def load_config() -> Dict[str, object]:
     if str(data.get("qi_default_dir")) not in ("ask", "fsk"):
         data["qi_default_dir"] = "auto"
     data["qi_ignore_first"] = bool(data.get("qi_ignore_first", False))
+    if str(data.get("qi_protocol")) not in ("auto", "bpp", "mpp"):
+        data["qi_protocol"] = "auto"
     try:
         data["log_font_size"] = int(
             _clamp(int(data.get("log_font_size", LOG_FONT_DEFAULT)), 8, 24)
@@ -727,6 +762,12 @@ class SerialApp:
         self.timestamp_var = tk.BooleanVar(
             value=bool(self.cfg.get("timestamps", False))
         )
+        self.topmost_var = tk.BooleanVar(
+            value=bool(self.cfg.get("always_on_top", False))
+        )
+        self.log_meta_var = tk.BooleanVar(
+            value=bool(self.cfg.get("log_meta", False))
+        )
 
         self.status_var = tk.StringVar(value="未连接")
         self.log_var = tk.StringVar(value="日志：自动按小时归档")
@@ -737,7 +778,6 @@ class SerialApp:
         self._qi_buffer = ""
         self._qi_pending: Optional[str] = None
         self._qi_last_data = 0.0
-        self._qi_skip_first = bool(self.cfg.get("qi_ignore_first", False))
         self.qi_toggle_btn: Optional[theme.FlatButton] = None
 
     # ------------------------------------------------------------------
@@ -747,6 +787,7 @@ class SerialApp:
         self.root.title(WINDOW_TITLE)
         self.root.configure(bg=theme.BG)
         self.root.minsize(980, 640)
+        self._apply_topmost(bool(self.topmost_var.get()))
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
         width = min(1200, max(980, screen_w - 80))
@@ -816,11 +857,21 @@ class SerialApp:
         )
         self.scroll_check.pack(side=tk.LEFT, padx=(16, 0))
 
+        self.pin_btn = theme.PinButton(
+            bar, self.topmost_var, command=self._on_topmost_toggle,
+            size=30, bg=theme.CARD,
+        )
+        self.pin_btn.pack(side=tk.RIGHT)
+        theme.Tooltip(
+            self.pin_btn,
+            lambda: "取消置顶" if bool(self.topmost_var.get()) else "窗口置顶",
+        )
+
         self.collapse_btn = theme.FlatButton(
             bar, text="折叠绘图", command=self._toggle_plot_collapse,
             variant="quiet", width=78, height=26, font_size=8, page=theme.CARD,
         )
-        self.collapse_btn.pack(side=tk.RIGHT)
+        self.collapse_btn.pack(side=tk.RIGHT, padx=(0, 6))
 
         self._lock_widgets: List[Tuple[tk.Widget, str]] = [
             (self.port_combo, "normal"),
@@ -877,11 +928,6 @@ class SerialApp:
         menu.add_command(
             label="QI 无线充电协议解析…", command=self._open_qi_dialog
         )
-        menu.add_command(
-            label="QI 解析日志…（文件 / 当前 log 框）",
-            command=self._open_qi_report,
-        )
-
         self._log_font_var = tk.IntVar(
             master=self.root,
             value=int(self.cfg.get("log_font_size", LOG_FONT_DEFAULT)),
@@ -925,6 +971,11 @@ class SerialApp:
 
         menu.add_separator()
         menu.add_command(label="日志保存路径…", command=self._choose_log_dir)
+        menu.add_checkbutton(
+            label="同时保存日志元数据 (.meta.json)",
+            variable=self.log_meta_var,
+            command=self._on_log_meta_toggle,
+        )
         menu.add_command(label="打开日志目录", command=self._open_log_folder)
         menu.add_command(label="导入日志生成曲线…", command=self._import_log)
         menu.add_command(
@@ -1060,6 +1111,32 @@ class SerialApp:
                 self.raw_view.text.see("end")
             except tk.TclError:
                 pass
+
+    def _apply_topmost(self, enabled: bool) -> None:
+        """把主窗口置顶状态应用到系统窗口（-topmost 是 Tk 自带属性）。"""
+        try:
+            self.root.attributes("-topmost", bool(enabled))
+        except tk.TclError:
+            pass
+
+    def _on_topmost_toggle(self) -> None:
+        enabled = bool(self.topmost_var.get())
+        self.cfg["always_on_top"] = enabled
+        self._apply_topmost(enabled)
+        self._save_config()
+        self._set_status_note(
+            "主窗口置顶：%s" % ("已开启" if enabled else "已关闭"), 3.0
+        )
+
+    def _on_log_meta_toggle(self) -> None:
+        enabled = bool(self.log_meta_var.get())
+        self.cfg["log_meta"] = enabled
+        self._save_config()
+        self._set_status_note(
+            "日志元数据：%s（下次新建日志生效）"
+            % ("开启" if enabled else "关闭"),
+            4.0,
+        )
 
     def _refresh_menu_toggles(self) -> None:
         """刷新菜单里的开关项文字。
@@ -2812,13 +2889,14 @@ class SerialApp:
     # ------------------------------------------------------------------
     # QI 无线充电协议解析
     # ------------------------------------------------------------------
-    def _qi_settings(self) -> Tuple[bool, str, str, str, bool]:
+    def _qi_settings(self) -> Tuple[bool, str, str, str, bool, str]:
         return (
             bool(self.cfg.get("qi_enabled", False)),
             str(self.cfg.get("qi_ask_tag", "ASK") or "").strip(),
             str(self.cfg.get("qi_fsk_tag", "FSK") or "").strip(),
             str(self.cfg.get("qi_default_dir", "auto") or "auto"),
             bool(self.cfg.get("qi_ignore_first", False)),
+            str(self.cfg.get("qi_protocol", "auto") or "auto"),
         )
 
     def _qi_button_text(self) -> str:
@@ -2826,23 +2904,26 @@ class SerialApp:
         return "QI 解析：开" if enabled else "QI 解析：关"
 
     def _qi_reset_state(self) -> None:
-        """清空跨块缓冲，并重新应用“忽略首条报文”。"""
+        """清空跨数据块缓冲与“只有方向”的暂存状态。"""
         self._qi_buffer = ""
         self._qi_pending = None
-        self._qi_skip_first = bool(self.cfg.get("qi_ignore_first", False))
 
     def _toggle_qi(self) -> None:
-        enabled, ask_tag, fsk_tag, direction, ignore_first = self._qi_settings()
+        enabled, ask_tag, fsk_tag, direction, ignore_first, protocol = (
+            self._qi_settings()
+        )
         if not enabled and not ask_tag and not fsk_tag:
             # 还没配置标识符，先让用户填
             self._open_qi_dialog()
             return
         self._apply_qi_settings(
-            not enabled, ask_tag, fsk_tag, direction, ignore_first
+            not enabled, ask_tag, fsk_tag, direction, ignore_first, protocol
         )
 
     def _open_qi_dialog(self) -> None:
-        enabled, ask_tag, fsk_tag, direction, ignore_first = self._qi_settings()
+        enabled, ask_tag, fsk_tag, direction, ignore_first, protocol = (
+            self._qi_settings()
+        )
         QiDialog(
             self.root,
             settings={
@@ -2851,21 +2932,47 @@ class SerialApp:
                 "fsk_tag": fsk_tag,
                 "default_dir": direction,
                 "ignore_first": ignore_first,
+                "protocol": protocol,
             },
             on_apply=self._apply_qi_settings,
+            on_report=self._open_qi_report,
         )
 
     def _open_qi_report(self, path: Optional[str] = None) -> None:
         """打开日志解析结果窗口（文件或当前 log 框）。"""
-        _enabled, ask_tag, fsk_tag, direction, ignore_first = self._qi_settings()
+        _enabled, ask_tag, fsk_tag, direction, ignore_first, protocol = (
+            self._qi_settings()
+        )
         QiReportDialog(
             self.root,
             ask_tag=ask_tag or qi_protocol.DEFAULT_ASK_TAG,
             fsk_tag=fsk_tag or qi_protocol.DEFAULT_FSK_TAG,
             default_dir=direction,
             ignore_first=ignore_first,
+            protocol=protocol,
+            on_change=self._on_qi_report_change,
             get_current_text=lambda: self.raw_view.text.get("1.0", "end-1c"),
             initial_path=path,
+        )
+
+    def _on_qi_report_change(
+        self,
+        ask_tag: str,
+        fsk_tag: str,
+        default_dir: str,
+        ignore_first: bool,
+        protocol: str,
+    ) -> None:
+        """报告窗口里的选项变化时同步到主配置（自动保存）。"""
+        enabled = bool(self.cfg.get("qi_enabled", False))
+        self._apply_qi_settings(
+            enabled,
+            ask_tag,
+            fsk_tag,
+            default_dir,
+            ignore_first,
+            protocol,
+            announce=False,
         )
 
     def _apply_qi_settings(
@@ -2875,26 +2982,46 @@ class SerialApp:
         fsk_tag: str,
         default_dir: str,
         ignore_first: bool = False,
+        protocol: str = qi_protocol.DEFAULT_PROTOCOL,
+        announce: bool = True,
     ) -> None:
-        self.cfg["qi_enabled"] = bool(enabled)
-        self.cfg["qi_ask_tag"] = str(ask_tag or "").strip()
-        self.cfg["qi_fsk_tag"] = str(fsk_tag or "").strip()
-        self.cfg["qi_default_dir"] = (
-            default_dir if default_dir in ("ask", "fsk") else "auto"
+        ask_tag = str(ask_tag or "").strip()
+        fsk_tag = str(fsk_tag or "").strip()
+        direction = default_dir if default_dir in ("ask", "fsk") else "auto"
+        protocol = (
+            protocol
+            if protocol in qi_protocol.DEFAULT_PROTOCOLS
+            else qi_protocol.DEFAULT_PROTOCOL
         )
+        changed = (
+            bool(self.cfg.get("qi_enabled", False)) != bool(enabled)
+            or str(self.cfg.get("qi_ask_tag", "ASK")).strip() != ask_tag
+            or str(self.cfg.get("qi_fsk_tag", "FSK")).strip() != fsk_tag
+            or str(self.cfg.get("qi_default_dir", "auto")) != direction
+            or bool(self.cfg.get("qi_ignore_first", False)) != bool(ignore_first)
+            or str(self.cfg.get("qi_protocol", "auto")) != protocol
+        )
+        self.cfg["qi_enabled"] = bool(enabled)
+        self.cfg["qi_ask_tag"] = ask_tag
+        self.cfg["qi_fsk_tag"] = fsk_tag
+        self.cfg["qi_default_dir"] = direction
         self.cfg["qi_ignore_first"] = bool(ignore_first)
-        self._qi_reset_state()
-        if not enabled:
-            self._qi_skip_first = False
+        self.cfg["qi_protocol"] = protocol
+        if changed:
+            self._qi_reset_state()
         if self.qi_toggle_btn is not None:
             self.qi_toggle_btn.configure(
                 text=self._qi_button_text(),
                 variant="primary" if enabled else "ghost",
             )
         self._save_config()
+        if not announce:
+            return
         if enabled:
             self._set_status_note(
-                "QI 协议解析已开启：log 框会在报文下一行显示中文含义", 6
+                "QI 协议解析已开启（%s）：log 框会在报文下一行显示中文含义"
+                % qi_protocol.PROTOCOL_LABELS.get(protocol, protocol),
+                6,
             )
         else:
             self._set_status_note("QI 协议解析已关闭", 4)
@@ -2915,19 +3042,25 @@ class SerialApp:
         return -1
 
     def _qi_notes(
-        self, line: str, ask_tag: str, fsk_tag: str, direction: str
+        self,
+        line: str,
+        ask_tag: str,
+        fsk_tag: str,
+        direction: str,
+        ignore_first: bool,
+        protocol: str,
     ) -> List[str]:
         try:
             analysis = qi_protocol.annotate_line(
-                line, ask_tag, fsk_tag, pending_dir=self._qi_pending
+                line,
+                ask_tag,
+                fsk_tag,
+                pending_dir=self._qi_pending,
+                ignore_first_byte=ignore_first,
+                protocol=protocol,
             )
         except Exception:
             return []
-        if self._qi_skip_first and analysis.data:
-            # 抓包起始可能是半包/干扰：按用户选择丢掉第一条能识别的报文
-            self._qi_skip_first = False
-            self._qi_pending = None
-            return ["  └ 已忽略首条报文（忽略首条报文选项）\n"]
         if analysis.pending:
             # 只有标识符没有数据：记住方向，下一行只有十六进制时使用
             self._qi_pending = analysis.pending
@@ -2939,7 +3072,9 @@ class SerialApp:
 
     def _qi_display(self, text: str) -> str:
         """按行切分收到的文本，给 Qi 报文补中文注释；返回要显示的内容。"""
-        enabled, ask_tag, fsk_tag, direction, _ignore = self._qi_settings()
+        enabled, ask_tag, fsk_tag, direction, ignore_first, protocol = (
+            self._qi_settings()
+        )
         if not enabled:
             if not self._qi_buffer:
                 return text
@@ -2956,7 +3091,11 @@ class SerialApp:
             line = self._qi_buffer[:end]
             self._qi_buffer = self._qi_buffer[end:]
             pieces.append(line)
-            pieces.extend(self._qi_notes(line, ask_tag, fsk_tag, direction))
+            pieces.extend(
+                self._qi_notes(
+                    line, ask_tag, fsk_tag, direction, ignore_first, protocol
+                )
+            )
         if len(self._qi_buffer) > 65536:
             pieces.append(self._qi_buffer)
             self._qi_buffer = ""
@@ -2970,11 +3109,15 @@ class SerialApp:
             return
         rest = self._qi_buffer
         self._qi_buffer = ""
-        enabled, ask_tag, fsk_tag, direction, _ignore = self._qi_settings()
+        enabled, ask_tag, fsk_tag, direction, ignore_first, protocol = (
+            self._qi_settings()
+        )
         notes: List[str] = []
         if enabled and rest.strip():
             try:
-                notes = self._qi_notes(rest, ask_tag, fsk_tag, direction)
+                notes = self._qi_notes(
+                    rest, ask_tag, fsk_tag, direction, ignore_first, protocol
+                )
             except Exception:
                 notes = []
         if notes:
@@ -3099,6 +3242,7 @@ class SerialApp:
             port,
             meta=meta,
             max_file_bytes=int(self.cfg.get("max_log_mb", 64)) * 1024 * 1024,
+            save_meta=bool(self.log_meta_var.get()),
             on_error=lambda msg, t=token: self.events.put(
                 ("log_error", {"message": msg}, t)
             ),
@@ -3404,6 +3548,7 @@ class SerialApp:
                 "channels": 8,
                 "encoding": self.encoding_var.get(),
                 "autoscroll": bool(self.autoscroll_var.get()),
+                "always_on_top": bool(self.topmost_var.get()),
                 "timestamps": bool(self.timestamp_var.get()),
                 "alert_keywords": list(self.alert_keywords),
                 "log_dir": str(self.cfg.get("log_dir", "logs")),
@@ -3414,6 +3559,7 @@ class SerialApp:
                 "log_timestamps": bool(
                     self.cfg.get("log_timestamps", True)
                 ),
+                "log_meta": bool(self.log_meta_var.get()),
                 # 绘图区标题栏文字；空字符串表示不显示标题栏
                 "plot_title": str(self.plot.user_title),
                 # NTC 换算参数跟着配置一起存，重启后弹窗里还是上次的设置
@@ -3435,6 +3581,7 @@ class SerialApp:
                 "qi_ignore_first": bool(
                     self.cfg.get("qi_ignore_first", False)
                 ),
+                "qi_protocol": str(self.cfg.get("qi_protocol", "bpp")),
                 "app_version": APP_VERSION,
             }
         )
@@ -3588,7 +3735,64 @@ def _enable_dpi_awareness() -> None:
             pass
 
 
+def _selftest() -> int:
+    """无界面自检：BPP/MPP/手机抓包行/忽略首个数字/长度不足。"""
+    cases = (
+        ("Rx: 05 55", "ASK", "CHS", "bpp"),
+        ("Rx: 31 00 28", "ASK", "接收功率计数值", "bpp"),
+        ("Rx: 28 00 06", "ASK", "充电状态", "auto"),
+        ("Rx: 20 05 0C", "ASK", "2.4 s", "auto"),
+        ("Rx: 81 FE 00 11 E9 64 64 64 10", "ASK", "测量电压", "auto"),
+        ("Rx: 19 00 03", "FSK", "XCE", "mpp"),
+        ("ch:003f 71 22 00 5A", "ASK", "数据不完整", "bpp"),
+        ("id:71 22 00 5a ee 54 98 6a", "ASK", "版本", "bpp"),
+    )
+    out_lines = []
+
+    def emit(*args) -> None:
+        message = " ".join(str(arg) for arg in args)
+        out_lines.append(message)
+        if sys.stdout is not None:
+            try:
+                print(message)
+            except Exception:
+                pass
+
+    emit("CONFIG", CONFIG_PATH)
+    emit("TITLE ", WINDOW_TITLE)
+    failed = 0
+    for line, direction, needle, protocol in cases:
+        result = qi_protocol.annotate_line(
+            line, "Rx", "Tx", pending_dir=direction, protocol=protocol,
+        )
+        text = " ".join(result.notes)
+        if needle not in text:
+            failed += 1
+            emit("FAIL", line, "->", text)
+        else:
+            emit("OK  ", line, "->", text.split("·")[0].strip())
+    ignored = qi_protocol.annotate_line(
+        "ch:003f 71 22 00 5A", "ch", "id", pending_dir=None,
+        ignore_first_byte=True, protocol="auto",
+    )
+    text = " ".join(ignored.notes)
+    ok = "数据不完整" in text and "0x3F" not in text
+    emit("OK  " if ok else "FAIL", "ignore ch:003f ->", text)
+    failed += 0 if ok else 1
+    emit("SELFTEST", "PASS" if not failed else "FAIL")
+    if sys.stdout is None:
+        try:
+            target = os.path.join(os.path.dirname(CONFIG_PATH), "_selftest_result.txt")
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(out_lines) + "\n")
+        except OSError:
+            pass
+    return 0 if not failed else 1
+
+
 def main() -> None:
+    if "--selftest" in sys.argv:
+        raise SystemExit(_selftest())
     _enable_dpi_awareness()
     root = tk.Tk()
     root.withdraw()

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -930,6 +931,99 @@ class DotToggle(tk.Frame):
         self._enabled = bool(enabled)
         self.dot.configure(cursor="hand2" if enabled else "arrow")
         self.text_label.configure(cursor="hand2" if enabled else "arrow")
+
+
+class PinButton(tk.Canvas):
+    """主界面右上角的“置顶”别针按钮，纯代码绘制，无图片无动画。
+
+    未选中：灰色描边的别针；悬停：底色微微加深。
+    选中（置顶中）：别针变成实心主色并带浅蓝底，一眼看出来。
+    状态由传入的 BooleanVar 驱动，变量变化时自动重绘。
+    """
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        variable: tk.BooleanVar,
+        command=None,
+        size: int = 30,
+        bg: str = CARD,
+    ) -> None:
+        super().__init__(
+            master, width=size, height=size, bg=bg, highlightthickness=0,
+            bd=0, cursor="hand2", takefocus=0,
+        )
+        self.variable = variable
+        self.command = command
+        self._size = size
+        self._bg = bg
+        self._hover = False
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Button-1>", self._clicked)
+        try:
+            self._trace = variable.trace_add("write", self._variable_changed)
+        except AttributeError:  # 老 Tk 没有 trace_add
+            self._trace = variable.trace("w", self._variable_changed)
+        self._redraw()
+
+    def _variable_changed(self, *_args: object) -> None:
+        self._redraw()
+
+    def _on_enter(self, _event: tk.Event = None) -> None:
+        self._hover = True
+        self._redraw()
+
+    def _on_leave(self, _event: tk.Event = None) -> None:
+        self._hover = False
+        self._redraw()
+
+    def _clicked(self, _event: tk.Event = None) -> str:
+        try:
+            self.variable.set(not bool(self.variable.get()))
+        except tk.TclError:
+            return "break"
+        if self.command is not None:
+            self.command()
+        return "break"
+
+    def _redraw(self) -> None:
+        try:
+            self.delete("all")
+            selected = bool(self.variable.get())
+        except tk.TclError:
+            return
+        s = self._size
+        c = s / 2.0
+        if selected:
+            plate = ACCENT_SOFT
+        elif self._hover:
+            plate = SOFT
+        else:
+            plate = None
+        if plate is not None:
+            draw_round_rect(self, 1, 1, s - 1, s - 1, 7, fill=plate, outline=plate)
+        ink = ACCENT_TEXT if selected else (TEXT if self._hover else MUTED)
+        inside = plate if plate is not None else self._bg
+        # 别针（pushpin）轮廓：圆角帽 + 弧形肩 + 横向针座 + 针尖，一条闭合路径避免叠边
+        def pt(x, y):
+            return (c + (x - 12.0) * 0.86, c + (y - 12.0) * 0.86)
+
+        pts = [pt(7.2, 1.0), pt(16.8, 1.0)]
+        for x, y in ((17.6, 1.35), (18.0, 2.0), (18.0, 3.0), (16.8, 3.8), (16.0, 4.2)):
+            pts.append(pt(x, y))
+        pts.append(pt(16.0, 9.0))
+        for x, y in ((15.7, 10.4), (14.8, 11.5), (13.5, 12.0)):
+            pts.append(pt(x, y))
+        for x, y in ((19.0, 12.0), (19.0, 14.0), (12.95, 14.0), (12.95, 21.0), (12.0, 22.0),
+                     (11.05, 21.0), (11.05, 14.0), (5.0, 14.0), (5.0, 12.0), (10.5, 12.0),
+                     (9.2, 11.5), (8.3, 10.4), (8.0, 9.0), (8.0, 4.2), (7.2, 3.8), (6.0, 3.0),
+                     (6.0, 2.0), (6.4, 1.35)):
+            pts.append(pt(x, y))
+        self.create_polygon(
+            pts, fill=ink if selected else inside, outline=ink,
+            width=1.4, joinstyle=tk.ROUND,
+        )
 
 
 class Tooltip:

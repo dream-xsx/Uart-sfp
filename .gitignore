@@ -29,3 +29,10 @@ Thumbs.db
 build_exe_local.bat
 export_plaintext.bat
 make_plaintext.py
+config.debug.json
+logs-debug/
+build_debug.bat
+run_debug.bat
+dist_debug/
+build_tmp_debug/
+tests/手机位log*.txt

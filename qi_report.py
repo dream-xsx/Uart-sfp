@@ -6,7 +6,7 @@
 - 命令行：``python qi_report.py "tests/qi log.txt" --ask RX --fsk TX``。
 
 解析规则与 log 框内联注释一致（``qi_protocol.annotate_line``），
-并额外支持“忽略首条报文”（抓包开始处可能是半包或非 Qi 数据）。
+支持 BPP/EPP 与 MPP 两种协议，也支持“忽略关键字后的第一个字节”。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import io
 import os
 import re
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import tkinter as tk
 from tkinter import filedialog, ttk
@@ -27,6 +27,13 @@ import theme
 # log 框回放/实时显示时行首的 "[时:分:秒.毫秒] "
 _DISPLAY_STAMP_RE = re.compile(r"^\s*\[\d{1,2}:\d{2}:\d{2}(?:\.\d{1,6})?\]\s?")
 _ANNOTATION_START = "└"
+
+_PROTOCOL_LABELS = (
+    (qi_protocol.PROTOCOL_AUTO, qi_protocol.PROTOCOL_LABELS[qi_protocol.PROTOCOL_AUTO]),
+    (qi_protocol.PROTOCOL_BPP, qi_protocol.PROTOCOL_LABELS[qi_protocol.PROTOCOL_BPP]),
+    (qi_protocol.PROTOCOL_MPP, qi_protocol.PROTOCOL_LABELS[qi_protocol.PROTOCOL_MPP]),
+)
+_PROTOCOL_LABEL_TO_VALUE = {label: value for value, label in _PROTOCOL_LABELS}
 
 
 def strip_display_stamp(line: str) -> str:
@@ -52,12 +59,8 @@ class LogParseResult:
     @property
     def summary(self) -> str:
         text = "共 %d 行，识别 %d 条报文" % (self.lines, self.packets)
-        if self.ignored:
-            text += "，忽略首条报文 %d 条" % self.ignored
-        if self.candidates > self.packets + self.ignored:
-            text += "，另有 %d 条无法解析" % (
-                self.candidates - self.packets - self.ignored
-            )
+        if self.candidates > self.packets:
+            text += "，另有 %d 条无法解析" % (self.candidates - self.packets)
         return text
 
 
@@ -66,37 +69,44 @@ def parse_log_text(
     ask_tag: str = qi_protocol.DEFAULT_ASK_TAG,
     fsk_tag: str = qi_protocol.DEFAULT_FSK_TAG,
     default_dir: str = "auto",
-    ignore_first: bool = False,
+    ignore_first_byte: bool = False,
+    protocol: str = qi_protocol.DEFAULT_PROTOCOL,
     only_packets: bool = True,
 ) -> LogParseResult:
     """逐行解析日志；``only_packets`` 为 False 时保留无关行。"""
     result = LogParseResult()
     pending: Optional[str] = None
-    skip_pending = bool(ignore_first)
     fixed_dir = default_dir if default_dir in (qi_protocol.ASK, qi_protocol.FSK) else None
     out: List[str] = []
+    raw_lines = text.splitlines()
+    # 日志里已经有 RX/TX 关键字行时，ch:/id: 行只是同一报文的原始通道副本，
+    # 跳过；只有纯通道日志（手机抓包）才靠 ch:/id: 行解析。
+    tagged_log = any(qi_protocol.line_has_tag(raw, ask_tag) for raw in raw_lines)
 
-    for raw in text.splitlines():
+    for raw in raw_lines:
         result.lines += 1
         if is_annotation_line(raw):
             continue
         line = strip_display_stamp(raw)
+        if (
+            tagged_log
+            and not qi_protocol.line_has_tag(line, ask_tag)
+            and qi_protocol.is_channel_line(line)
+        ):
+            continue
         analysis = qi_protocol.annotate_line(
-            line, ask_tag, fsk_tag, pending_dir=pending or fixed_dir
+            line,
+            ask_tag,
+            fsk_tag,
+            pending_dir=pending or fixed_dir,
+            ignore_first_byte=ignore_first_byte,
+            protocol=protocol,
         )
         pending = analysis.pending
         if analysis.data:
             result.candidates += 1
-
-        if skip_pending and analysis.data:
-            # 第一条可能是半包或干扰，按用户选择直接忽略
-            skip_pending = False
+        if analysis.ignored_first:
             result.ignored += 1
-            out.append(raw)
-            out.append("  └ 已忽略首条报文（忽略首条报文选项）")
-            if fixed_dir:
-                pending = None
-            continue
 
         if analysis.notes:
             result.packets += 1
@@ -122,12 +132,14 @@ def parse_log_file(
     ask_tag: str = qi_protocol.DEFAULT_ASK_TAG,
     fsk_tag: str = qi_protocol.DEFAULT_FSK_TAG,
     default_dir: str = "auto",
-    ignore_first: bool = False,
+    ignore_first_byte: bool = False,
+    protocol: str = qi_protocol.DEFAULT_PROTOCOL,
     only_packets: bool = True,
 ) -> LogParseResult:
     """读取日志文件（UTF-8 优先，失败回退 GBK）后解析。"""
     with open(path, "rb") as handle:
         data = handle.read()
+    text = ""
     for encoding in ("utf-8", "gbk", "latin-1"):
         try:
             text = data.decode(encoding)
@@ -139,7 +151,8 @@ def parse_log_file(
         ask_tag=ask_tag,
         fsk_tag=fsk_tag,
         default_dir=default_dir,
-        ignore_first=ignore_first,
+        ignore_first_byte=ignore_first_byte,
+        protocol=protocol,
         only_packets=only_packets,
     )
     result.source = path
@@ -147,7 +160,10 @@ def parse_log_file(
 
 
 class QiReportDialog:
-    """日志解析结果窗口：选文件 / 解析当前 log 框 / 保存结果。"""
+    """日志解析结果窗口：选文件 / 解析当前 log 框 / 保存结果。
+
+    所有选项改动都会自动回写主程序配置（``on_change``）。
+    """
 
     def __init__(
         self,
@@ -156,20 +172,25 @@ class QiReportDialog:
         fsk_tag: str = qi_protocol.DEFAULT_FSK_TAG,
         default_dir: str = "auto",
         ignore_first: bool = False,
+        protocol: str = qi_protocol.DEFAULT_PROTOCOL,
+        on_change=None,
         get_current_text=None,
         initial_path: Optional[str] = None,
     ) -> None:
         self.parent = parent
         self.get_current_text = get_current_text
+        self.on_change = on_change
         self.source_path: Optional[str] = None
         self.result: Optional[LogParseResult] = None
+        self._change_after: Optional[str] = None
+        self._reparse_after: Optional[str] = None
 
         self.win = tk.Toplevel(parent)
         self.win.title("QI 协议解析日志")
         self.win.configure(bg=theme.BG)
         self.win.transient(parent)
-        self.win.minsize(820, 560)
-        self.win.geometry("960x680")
+        self.win.minsize(840, 560)
+        self.win.geometry("980x700")
         self._center()
         self.win.protocol("WM_DELETE_WINDOW", self._close)
         self.win.bind("<Escape>", lambda _e: self._close())
@@ -178,6 +199,10 @@ class QiReportDialog:
         self.fsk_var = tk.StringVar(value=fsk_tag or qi_protocol.DEFAULT_FSK_TAG)
         self.ignore_var = tk.BooleanVar(value=bool(ignore_first))
         self.only_var = tk.BooleanVar(value=True)
+        protocol_label = qi_protocol.PROTOCOL_LABELS.get(
+            protocol, qi_protocol.PROTOCOL_LABELS[qi_protocol.DEFAULT_PROTOCOL]
+        )
+        self.protocol_var = tk.StringVar(value=protocol_label)
         self.source_var = tk.StringVar(value="尚未选择日志")
         self.stats_var = tk.StringVar(value="")
 
@@ -185,6 +210,14 @@ class QiReportDialog:
         self._build_ui()
         if initial_path:
             self._parse_file(initial_path)
+        for var in (
+            self.ask_var,
+            self.fsk_var,
+            self.ignore_var,
+            self.only_var,
+            self.protocol_var,
+        ):
+            var.trace_add("write", self._schedule_change)
         self.win.grab_set()
 
     # ------------------------------------------------------------------
@@ -214,20 +247,31 @@ class QiReportDialog:
             row, text="解析当前 log 框", style="Soft.TButton",
             command=self._parse_current,
         ).pack(side=tk.RIGHT)
+        ttk.Button(
+            row, text="重新解析", command=self._reparse,
+        ).pack(side=tk.RIGHT, padx=(0, 6))
 
         tags = tk.Frame(top, bg=theme.CARD)
         tags.pack(fill=tk.X, padx=12, pady=(4, 8))
         ttk.Label(tags, text="ASK 标识符", style="Card.TLabel").pack(side=tk.LEFT)
         ttk.Entry(tags, textvariable=self.ask_var, width=8).pack(
-            side=tk.LEFT, padx=(6, 18)
+            side=tk.LEFT, padx=(6, 14)
         )
         ttk.Label(tags, text="FSK 标识符", style="Card.TLabel").pack(side=tk.LEFT)
         ttk.Entry(tags, textvariable=self.fsk_var, width=8).pack(
-            side=tk.LEFT, padx=(6, 18)
+            side=tk.LEFT, padx=(6, 14)
         )
+        ttk.Label(tags, text="协议", style="Card.TLabel").pack(side=tk.LEFT)
+        ttk.Combobox(
+            tags,
+            textvariable=self.protocol_var,
+            values=[text for _value, text in _PROTOCOL_LABELS],
+            width=24,
+            state="readonly",
+        ).pack(side=tk.LEFT, padx=(6, 14))
         tk.Checkbutton(
             tags,
-            text="忽略首条报文",
+            text="忽略关键字后的第一个数字",
             variable=self.ignore_var,
             bg=theme.CARD,
             fg=theme.TEXT,
@@ -292,6 +336,9 @@ class QiReportDialog:
         ttk.Button(
             footer, text="复制全部", command=self._copy
         ).pack(side=tk.RIGHT, padx=(0, 8))
+        ttk.Label(
+            footer, text="选项修改后自动保存并重新解析", style="Muted.TLabel",
+        ).pack(side=tk.RIGHT, padx=(0, 14))
 
     # ------------------------------------------------------------------
     def _center(self) -> None:
@@ -302,6 +349,40 @@ class QiReportDialog:
         x = parent.winfo_rootx() + max(0, (parent.winfo_width() - width) // 2)
         y = parent.winfo_rooty() + max(0, (parent.winfo_height() - height) // 2)
         self.win.geometry("+%d+%d" % (x, y))
+
+    def _values(self) -> Tuple[str, str, bool, str]:
+        protocol = _PROTOCOL_LABEL_TO_VALUE.get(
+            self.protocol_var.get(), qi_protocol.DEFAULT_PROTOCOL
+        )
+        return (
+            self.ask_var.get().strip(),
+            self.fsk_var.get().strip(),
+            bool(self.ignore_var.get()),
+            protocol,
+        )
+
+    def _schedule_change(self, *_args) -> None:
+        if self._change_after is not None:
+            try:
+                self.win.after_cancel(self._change_after)
+            except tk.TclError:
+                pass
+        self._change_after = self.win.after(260, self._apply_change)
+
+    def _apply_change(self) -> None:
+        self._change_after = None
+        ask_tag, fsk_tag, ignore_first, protocol = self._values()
+        if self.on_change is not None:
+            self.on_change(
+                ask_tag, fsk_tag, self._default_dir, ignore_first, protocol,
+            )
+        if self.result is not None:
+            if self._reparse_after is not None:
+                try:
+                    self.win.after_cancel(self._reparse_after)
+                except tk.TclError:
+                    pass
+            self._reparse_after = self.win.after(120, self._reparse)
 
     def _choose_file(self) -> None:
         initial = os.path.dirname(self.source_path) if self.source_path else ""
@@ -318,13 +399,15 @@ class QiReportDialog:
             self._parse_file(path)
 
     def _parse_file(self, path: str) -> None:
+        ask_tag, fsk_tag, ignore_first, protocol = self._values()
         try:
             result = parse_log_file(
                 path,
-                ask_tag=self.ask_var.get().strip(),
-                fsk_tag=self.fsk_var.get().strip(),
+                ask_tag=ask_tag,
+                fsk_tag=fsk_tag,
                 default_dir=self._default_dir,
-                ignore_first=bool(self.ignore_var.get()),
+                ignore_first_byte=ignore_first,
+                protocol=protocol,
                 only_packets=bool(self.only_var.get()),
             )
         except OSError as exc:
@@ -342,17 +425,26 @@ class QiReportDialog:
         if not text.strip():
             self.stats_var.set("log 框是空的。")
             return
+        ask_tag, fsk_tag, ignore_first, protocol = self._values()
         result = parse_log_text(
             text,
-            ask_tag=self.ask_var.get().strip(),
-            fsk_tag=self.fsk_var.get().strip(),
+            ask_tag=ask_tag,
+            fsk_tag=fsk_tag,
             default_dir=self._default_dir,
-            ignore_first=bool(self.ignore_var.get()),
+            ignore_first_byte=ignore_first,
+            protocol=protocol,
             only_packets=bool(self.only_var.get()),
         )
         self.source_path = None
         self.source_var.set("当前 log 框")
         self._show(result)
+
+    def _reparse(self) -> None:
+        self._reparse_after = None
+        if self.source_path:
+            self._parse_file(self.source_path)
+        elif self.result is not None:
+            self._parse_current()
 
     def _show(self, result: LogParseResult) -> None:
         self.result = result
@@ -399,6 +491,14 @@ class QiReportDialog:
         self.stats_var.set("已复制到剪贴板。")
 
     def _close(self) -> None:
+        for attr in ("_change_after", "_reparse_after"):
+            handle = getattr(self, attr)
+            if handle is not None:
+                try:
+                    self.win.after_cancel(handle)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
         try:
             self.win.grab_release()
         except tk.TclError:
@@ -417,8 +517,19 @@ def main(argv=None) -> int:
                         help="FSK（发射端）标识符，默认 FSK")
     parser.add_argument("--direction", choices=("auto", "ask", "fsk"),
                         default="auto", help="没有标识符时的方向")
-    parser.add_argument("--ignore-first", action="store_true",
-                        help="忽略第一条报文")
+    parser.add_argument(
+        "--protocol",
+        choices=(
+            qi_protocol.PROTOCOL_AUTO,
+            qi_protocol.PROTOCOL_BPP,
+            qi_protocol.PROTOCOL_MPP,
+        ),
+        default=qi_protocol.DEFAULT_PROTOCOL,
+        help="协议类型：auto 自动识别（默认），或固定 bpp / mpp",
+    )
+    parser.add_argument("--ignore-first-byte", "--ignore-first",
+                        dest="ignore_first_byte", action="store_true",
+                        help="忽略关键字后的第一个字节")
     parser.add_argument("--all-lines", action="store_true",
                         help="保留无关的硬件日志行")
     parser.add_argument("--out", help="输出文件，默认写到终端")
@@ -429,7 +540,8 @@ def main(argv=None) -> int:
         ask_tag=args.ask,
         fsk_tag=args.fsk,
         default_dir=args.direction,
-        ignore_first=args.ignore_first,
+        ignore_first_byte=args.ignore_first_byte,
+        protocol=args.protocol,
         only_packets=not args.all_lines,
     )
     if args.out:

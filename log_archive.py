@@ -3,7 +3,7 @@
 
 目录结构：
     logs/2026-11/COM3_20261102_113600.txt
-    logs/2026-11/COM3_20261102_113600.txt.meta.json
+（可选，默认不写）logs/2026-11/COM3_20261102_113600.txt.meta.json
 
 按月分目录（不再按日细分），一个月内的日志都放在同一个文件夹里，
 方便长期保存和查找。
@@ -50,10 +50,12 @@ class LogArchive:
         max_file_bytes: int = 64 * 1024 * 1024,
         now_fn: Callable[[], float] = time.time,
         on_error: Optional[Callable[[str], None]] = None,
+        save_meta: bool = False,
     ) -> None:
         self.root_dir = os.path.abspath(root_dir)
         self.port = port or "SERIAL"
         self.max_file_bytes = max(1024 * 1024, int(max_file_bytes))
+        self._save_meta = bool(save_meta)
         self._now_fn = now_fn
         self._on_error = on_error
 
@@ -140,7 +142,11 @@ class LogArchive:
                 "bytes": self._bytes_total,
                 "file_bytes": self._bytes_in_file,
                 "error": self._error,
-                "meta_path": (self._path + ".meta.json") if self._path else None,
+                "meta_path": (
+                    self._path + ".meta.json"
+                    if (self._path and self._save_meta)
+                    else None
+                ),
             }
 
     @property
@@ -250,6 +256,8 @@ class LogArchive:
             self._write_meta(self._path + ".meta.json", final=True)
 
     def _write_meta(self, path: str, final: bool) -> None:
+        if not self._save_meta:
+            return
         try:
             with self._lock:
                 payload = dict(self._meta)

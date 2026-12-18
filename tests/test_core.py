@@ -505,7 +505,7 @@ class RawRenderTests(unittest.TestCase):
 class LogTests(unittest.TestCase):
     def test_raw_bytes_and_meta(self):
         with tempfile.TemporaryDirectory() as tmp:
-            log = LogArchive(tmp, "COM3")
+            log = LogArchive(tmp, "COM3", save_meta=True)
             log.start()
             payload = b"DATA:1,2\r\n\x00\xffEND"
             log.write(payload)
@@ -526,6 +526,20 @@ class LogTests(unittest.TestCase):
             self.assertEqual(meta["port"], "COM3")
             self.assertEqual(meta["data_bytes"], len(payload))
             self.assertTrue(meta["closed"])
+
+    def test_meta_is_optional_and_off_by_default(self):
+        """默认不再为每个日志写 .meta.json，需要时显式开启。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = LogArchive(tmp, "COM3")
+            log.start()
+            log.write(b"DATA:1\r\n")
+            log.stop(join=True)
+            files = glob.glob(os.path.join(tmp, "**", "*.txt"), recursive=True)
+            self.assertEqual(len(files), 1)
+            self.assertEqual(
+                glob.glob(os.path.join(tmp, "**", "*.json"), recursive=True), []
+            )
+            self.assertIsNone(log.snapshot().get("meta_path"))
 
     def test_one_file_per_session_across_hours(self):
         """跨小时、跨天都写在同一个文件里，直到 stop()。"""
