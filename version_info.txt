@@ -17,11 +17,11 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'Uart-sfp'),
             StringStruct('FileDescription', 'Uart-sfp Serial Debug Assistant'),
-            StringStruct('FileVersion', '2.10.1'),
+            StringStruct('FileVersion', '2.11.0'),
             StringStruct('InternalName', 'Uart-sfp'),
             StringStruct('OriginalFilename', 'Uart-sfp.exe'),
             StringStruct('ProductName', 'Uart-sfp'),
-            StringStruct('ProductVersion', '2.10.1')
+            StringStruct('ProductVersion', '2.11.0')
           ]
         )
       ]

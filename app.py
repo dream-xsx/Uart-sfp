@@ -86,13 +86,18 @@ CONFIG_PATH = os.path.join(
 ICON_PATH = os.path.join(RESOURCE_DIR, "app.ico")
 AUTO_TEXT = "自动识别"
 MANUAL_TEXT = "手动输入…"
-APP_VERSION = "2.10.1"
+APP_VERSION = "2.11.0"
 if DEBUG_MODE:
     WINDOW_TITLE = "%s v%s  ·  调试版 [DEBUG]" % (APP_NAME, APP_VERSION)
 elif DEV_MODE:
     WINDOW_TITLE = "%s v%s  ·  源码调试" % (APP_NAME, APP_VERSION)
 else:
     WINDOW_TITLE = "%s v%s" % (APP_NAME, APP_VERSION)
+# 窗口允许缩到的最小尺寸（展开绘图 / 折叠绘图）
+WINDOW_MIN_WIDTH = 720
+WINDOW_MIN_HEIGHT = 520
+COLLAPSED_MIN_WIDTH = 480
+COLLAPSED_MIN_HEIGHT = 400
 # log 框默认配色（菜单“log 框显示”里可改，改完存进配置）
 LOG_FONT_DEFAULT = 10
 LOG_FG_DEFAULT = "#1f2937"
@@ -207,7 +212,7 @@ elif DEV_MODE:
     # 源码调试默认写到 logs-dev，避免和正式版日志混在一起
     DEFAULTS["log_dir"] = "logs-dev"
 
-HELP_TEXT = """Uart-sfp 串口调试助手 v2.10.1
+HELP_TEXT = """Uart-sfp 串口调试助手 v2.11.0
 
 一、连接与绘图
 1. 左上角选择串口（没有硬件时可选 DEMO 模拟数据）。
@@ -239,8 +244,10 @@ HELP_TEXT = """Uart-sfp 串口调试助手 v2.10.1
    某个关键字超过 3 秒没有新数据时，那一行会变灰，方便看出是哪路断流。
 9. 主界面右上角的别针按钮用于“窗口始终置顶”：点一下变蓝，主窗口浮在其他
    窗口上面；再点一下取消。状态写入配置，下次启动自动恢复，默认关闭。
+10. 窗口可以自由缩小：展开绘图时最小 720×520，折叠绘图后最小 480×400；
+    窗口变窄时标题栏按钮会收紧、状态徽标自动收起，常用操作始终可用。
 
-二、曲线关键字（☰ 菜单 → 曲线关键字设置…）
+二、曲线关键字（☰ 菜单 → 关键字设置）
 设备按行发送，关键字后面的第一个数字会被提取成曲线：
 
     DATA:25.6\r\n
@@ -786,7 +793,7 @@ class SerialApp:
     def _build_ui(self) -> None:
         self.root.title(WINDOW_TITLE)
         self.root.configure(bg=theme.BG)
-        self.root.minsize(980, 640)
+        self.root.minsize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
         self._apply_topmost(bool(self.topmost_var.get()))
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
@@ -827,13 +834,13 @@ class SerialApp:
         self.menu_btn.pack(side=tk.LEFT)
         self._build_settings_menu()
 
-        theme.divider(bar, horizontal=False).pack(
+        self._top_divider_1 = theme.divider(bar, horizontal=False)
+        self._top_divider_1.pack(
             side=tk.LEFT, fill=tk.Y, padx=(12, 12), pady=3
         )
 
-        ttk.Label(bar, text="串口", style="CardMuted.TLabel").pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
+        self._port_label = ttk.Label(bar, text="串口", style="CardMuted.TLabel")
+        self._port_label.pack(side=tk.LEFT, padx=(0, 6))
         self.port_combo = ttk.Combobox(
             bar, textvariable=self.port_var, width=9, state="normal"
         )
@@ -844,7 +851,8 @@ class SerialApp:
         )
         self.refresh_btn.pack(side=tk.LEFT, padx=(8, 8))
 
-        theme.divider(bar, horizontal=False).pack(
+        self._top_divider_2 = theme.divider(bar, horizontal=False)
+        self._top_divider_2.pack(
             side=tk.LEFT, fill=tk.Y, padx=(4, 10), pady=3
         )
 
@@ -877,6 +885,9 @@ class SerialApp:
             (self.port_combo, "normal"),
             (self.refresh_btn, "normal"),
         ]
+        self._topbar = bar
+        self._topbar_level = -1
+        bar.bind("<Configure>", self._on_topbar_configure)
     def _popup_menu(self) -> None:
         """在菜单键下方弹出设置菜单。
 
@@ -920,8 +931,9 @@ class SerialApp:
 
         menu.add_separator()
         menu.add_command(
-            label="曲线关键字设置…", command=self._open_keyword_dialog
+            label="关键字设置", command=self._open_keyword_dialog
         )
+        menu.add_command(label="实时数据显示…", command=self._open_realtime)
         menu.add_command(
             label="NTC 温度 / 采样电压换算…", command=self._open_ntc_dialog
         )
@@ -964,10 +976,9 @@ class SerialApp:
         menu.add_cascade(label="log 框字体设置", menu=log_menu)
 
         menu.add_command(
-            label="提醒关键字（红色/下方框）…",
+            label="提醒框关键字设置",
             command=self._edit_alert_keywords,
         )
-        menu.add_command(label="实时数据显示…", command=self._open_realtime)
 
         menu.add_separator()
         menu.add_command(label="日志保存路径…", command=self._choose_log_dir)
@@ -1196,15 +1207,16 @@ class SerialApp:
         right.grid(row=0, column=0, sticky="nsew")
         right.rowconfigure(2, weight=1)
         right.columnconfigure(0, weight=1)
-        self.paned.add(left, minsize=470, width=700)
-        self.paned.add(right_container, minsize=360, width=460)
+        self.paned.add(left, minsize=300, width=700)
+        self.paned.add(right_container, minsize=220, width=460)
 
         # 左侧：绘图框（连接状态、使用说明和绘图控制都放在这里）
         left_header = tk.Frame(left, bg=theme.CARD)
         left_header.grid(row=0, column=0, sticky="ew", padx=14, pady=(11, 7))
-        ttk.Label(left_header, text="绘图框", style="CardTitle.TLabel").pack(
-            side=tk.LEFT
+        self.left_title_label = ttk.Label(
+            left_header, text="绘图框", style="CardTitle.TLabel"
         )
+        self.left_title_label.pack(side=tk.LEFT)
         self.pill = theme.Chip(
             left_header, text="\u25cf 未连接", fill=theme.SOFT,
             foreground=theme.MUTED, height=20,
@@ -1257,9 +1269,10 @@ class SerialApp:
         # 右侧：log 框（上方）与提醒框（下方）
         right_header = tk.Frame(right, bg=theme.CARD)
         right_header.grid(row=0, column=0, sticky="ew", padx=14, pady=(11, 7))
-        ttk.Label(right_header, text="log 框", style="CardTitle.TLabel").pack(
-            side=tk.LEFT
+        self.log_title_label = ttk.Label(
+            right_header, text="log 框", style="CardTitle.TLabel"
         )
+        self.log_title_label.pack(side=tk.LEFT)
         self.rx_chip = theme.Chip(
             right_header, textvariable=self.rx_chip_var,
             fill=theme.ACCENT_SOFT, foreground=theme.ACCENT_TEXT,
@@ -1308,6 +1321,13 @@ class SerialApp:
         )
         self.raw_view.grid(row=2, column=0, sticky="nsew", padx=14, pady=(0, 12))
         self._build_exp_box(right_container)
+        self._left_header = left_header
+        self._right_header = right_header
+        self._left_header_level = -1
+        self._right_header_level = -1
+        left_header.bind("<Configure>", self._on_left_header_configure)
+        right_header.bind("<Configure>", self._on_right_header_configure)
+
     def _build_exp_box(self, parent: tk.Misc) -> None:
         card = theme.card(parent)
         card.grid(row=1, column=0, sticky="ew", pady=(8, 0))
@@ -1367,6 +1387,139 @@ class SerialApp:
         self.exp_text.tag_configure("alert", foreground=theme.ERROR)
         self._exp_line_buffer = ""
         self._exp_last_rx = 0.0
+
+    # ---- 窄窗口自适应 -------------------------------------------------
+    def _on_topbar_configure(self, event) -> None:
+        if event.widget is getattr(self, "_topbar", None):
+            self._apply_topbar_level(1 if int(event.width) < 640 else 0)
+
+    def _apply_topbar_level(self, level: int) -> None:
+        if level == self._topbar_level:
+            return
+        self._topbar_level = level
+        if level == 0:
+            if not self._port_label.winfo_manager():
+                self._port_label.pack(
+                    side=tk.LEFT, padx=(0, 6), before=self.port_combo
+                )
+            if not self._top_divider_2.winfo_manager():
+                self._top_divider_2.pack(
+                    side=tk.LEFT, fill=tk.Y, padx=(4, 10), pady=3,
+                    before=self.power_dot,
+                )
+            self.scroll_check.text_label.configure(text="自动滚屏")
+            self.scroll_check.pack_configure(padx=(16, 0))
+            self.refresh_btn.pack_configure(padx=(8, 8))
+            self.menu_btn.configure(width=76)
+            self.collapse_btn.configure(width=78)
+            self.collapse_btn.pack_configure(padx=(0, 6))
+        else:
+            if self._port_label.winfo_manager():
+                self._port_label.pack_forget()
+            if self._top_divider_2.winfo_manager():
+                self._top_divider_2.pack_forget()
+            self.scroll_check.text_label.configure(text="滚屏")
+            self.scroll_check.pack_configure(padx=(8, 0))
+            self.refresh_btn.pack_configure(padx=(4, 4))
+            self.menu_btn.configure(width=68)
+            self.collapse_btn.configure(width=64)
+            self.collapse_btn.pack_configure(padx=(0, 4))
+
+    def _on_left_header_configure(self, event) -> None:
+        if event.widget is getattr(self, "_left_header", None):
+            width = int(event.width)
+            if width >= 520:
+                level = 0
+            elif width >= 430:
+                level = 1
+            elif width >= 300:
+                level = 2
+            else:
+                level = 3
+            self._apply_left_header_level(level)
+
+    def _apply_left_header_level(self, level: int) -> None:
+        if level == self._left_header_level:
+            return
+        self._left_header_level = level
+        if level <= 1:
+            if not self.pill.winfo_manager():
+                self.pill.pack(
+                    side=tk.LEFT, padx=(10, 0), after=self.left_title_label
+                )
+        elif self.pill.winfo_manager():
+            self.pill.pack_forget()
+        if level == 0:
+            if not self.frame_chip.winfo_manager():
+                self.frame_chip.pack(side=tk.LEFT, padx=(7, 0), after=self.pill)
+        elif self.frame_chip.winfo_manager():
+            self.frame_chip.pack_forget()
+        button_width, gap, help_width = (
+            (78, 8, 58),
+            (62, 6, 46),
+            (54, 4, 44),
+            (52, 4, 0),
+        )[level]
+        for btn in (self.start_btn, self.pause_btn, self.end_btn):
+            btn.configure(width=button_width)
+            btn.pack_configure(padx=(gap, 0))
+        if level == 3:
+            if self.help_btn.winfo_manager():
+                self.help_btn.pack_forget()
+        else:
+            self.help_btn.configure(width=help_width)
+            if not self.help_btn.winfo_manager():
+                self.help_btn.pack(side=tk.RIGHT, before=self.end_btn)
+
+    def _on_right_header_configure(self, event) -> None:
+        if event.widget is getattr(self, "_right_header", None):
+            width = int(event.width)
+            if width >= 420:
+                level = 0
+            elif width >= 250:
+                level = 1
+            else:
+                level = 2
+            self._apply_right_header_level(level)
+
+    def _apply_right_header_level(self, level: int) -> None:
+        if level == self._right_header_level:
+            return
+        self._right_header_level = level
+        if level == 0:
+            if not self.rx_chip.winfo_manager():
+                self.rx_chip.pack(
+                    side=tk.LEFT, padx=(10, 0), after=self.log_title_label
+                )
+            self.raw_clear_btn.configure(width=78, text="清空显示")
+            self.import_btn.configure(width=70)
+            self.import_btn.pack_configure(padx=(0, 8))
+            self.qi_toggle_btn.pack_configure(padx=(0, 8))
+            if not self.qi_toggle_btn.winfo_manager():
+                self.qi_toggle_btn.pack(
+                    side=tk.RIGHT, padx=(0, 8), before=self.import_btn
+                )
+            self.qi_toggle_btn.configure(
+                width=92, text=self._qi_button_text()
+            )
+        else:
+            if self.rx_chip.winfo_manager():
+                self.rx_chip.pack_forget()
+            self.raw_clear_btn.configure(width=52, text="清空")
+            self.import_btn.configure(width=54)
+            self.import_btn.pack_configure(padx=(0, 6))
+            if level == 1:
+                self.qi_toggle_btn.pack_configure(padx=(0, 6))
+                if not self.qi_toggle_btn.winfo_manager():
+                    self.qi_toggle_btn.pack(
+                        side=tk.RIGHT, padx=(0, 6), before=self.import_btn
+                    )
+                self.qi_toggle_btn.configure(
+                    width=52, text=self._qi_button_text(compact=True)
+                )
+            elif self.qi_toggle_btn.winfo_manager():
+                self.qi_toggle_btn.pack_forget()
+
     def _clear_exp_box(self) -> None:
         self._exp_line_buffer = ""
         self.exp_text.configure(state="normal")
@@ -1518,8 +1671,9 @@ class SerialApp:
         try:
             width = self.paned.winfo_width()
             # 折叠后只有右侧一栏，等恢复绘图框且宽度稳定后再放分隔条。
-            if width > 700:
-                self.paned.sash_place(0, int(width * 0.58), 0)
+            if width > 560:
+                pos = min(max(int(width * 0.58), 300), width - 220)
+                self.paned.sash_place(0, pos, 0)
                 self._sash_placed = True
         except tk.TclError:
             pass
@@ -1542,7 +1696,7 @@ class SerialApp:
         except tk.TclError:
             pass
         self.collapse_btn.configure(text="展开绘图")
-        self.root.minsize(620, 480)
+        self.root.minsize(COLLAPSED_MIN_WIDTH, COLLAPSED_MIN_HEIGHT)
         width = 620
         height = max(700, self.root.winfo_height())
         height = min(height, max(480, self.root.winfo_screenheight() - 80))
@@ -1557,13 +1711,13 @@ class SerialApp:
             self.paned.add(
                 self.left_card,
                 before=self.right_pane,
-                minsize=470,
+                minsize=300,
                 width=700,
             )
         except tk.TclError:
             pass
         self.collapse_btn.configure(text="折叠绘图")
-        self.root.minsize(980, 640)
+        self.root.minsize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
         if self._expanded_geometry:
             self.root.geometry(self._expanded_geometry)
         else:
@@ -1572,6 +1726,7 @@ class SerialApp:
         self._plot_dirty = True
         self.root.after(40, self._place_sash)
         self.root.after(180, self._restore_expanded_sash)
+        self.root.after(440, self._restore_expanded_sash)
 
     def _restore_expanded_sash(self) -> None:
         """窗口恢复后再校正一次分隔条，避免按折叠时的宽度计算。"""
@@ -2899,8 +3054,10 @@ class SerialApp:
             str(self.cfg.get("qi_protocol", "auto") or "auto"),
         )
 
-    def _qi_button_text(self) -> str:
+    def _qi_button_text(self, compact: bool = False) -> str:
         enabled = bool(self.cfg.get("qi_enabled", False))
+        if compact:
+            return "QI:开" if enabled else "QI:关"
         return "QI 解析：开" if enabled else "QI 解析：关"
 
     def _qi_reset_state(self) -> None:
@@ -3011,7 +3168,9 @@ class SerialApp:
             self._qi_reset_state()
         if self.qi_toggle_btn is not None:
             self.qi_toggle_btn.configure(
-                text=self._qi_button_text(),
+                text=self._qi_button_text(
+                    compact=getattr(self, "_right_header_level", 0) > 0
+                ),
                 variant="primary" if enabled else "ghost",
             )
         self._save_config()

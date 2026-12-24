@@ -579,6 +579,11 @@ def main() -> int:
         assert labels[1].startswith("串口参数"), labels[:4]
         assert labels[2].startswith("自动识别波特率档位"), labels[:4]
         assert "实时数据显示…" in labels, labels
+        # 2.11.0：菜单改名与顺序（实时数据显示紧跟关键字设置）
+        assert "关键字设置" in labels, labels
+        assert labels[labels.index("关键字设置") + 1] == "实时数据显示…", labels
+        assert "提醒框关键字设置" in labels, labels
+        assert "曲线关键字设置…" not in labels, labels
 
         # 2.8.0：“导入”按钮搬到 log 框头部，绘图框头部不再有它
         import_parent = application.import_btn.winfo_parent()
@@ -622,6 +627,35 @@ def main() -> int:
         root.update()
         assert not bool(root.attributes("-topmost"))
         assert application.cfg.get("always_on_top") is False
+
+        # 2.11.0：窗口最小尺寸比 2.10 更小，窄窗口下标题栏自动收紧
+        assert root.minsize() == (
+            appmod.WINDOW_MIN_WIDTH, appmod.WINDOW_MIN_HEIGHT
+        ), root.minsize()
+        assert appmod.WINDOW_MIN_WIDTH < 980
+        assert appmod.COLLAPSED_MIN_WIDTH < 620
+        root.geometry("%dx%d" % (appmod.WINDOW_MIN_WIDTH, appmod.WINDOW_MIN_HEIGHT))
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            root.update(); time.sleep(0.01)
+        assert root.winfo_width() <= appmod.WINDOW_MIN_WIDTH + 20, root.winfo_width()
+        assert application._right_header_level >= 1
+        application._collapse_plot()
+        root.update()
+        assert root.minsize() == (
+            appmod.COLLAPSED_MIN_WIDTH, appmod.COLLAPSED_MIN_HEIGHT
+        ), root.minsize()
+        root.geometry("%dx%d" % (appmod.COLLAPSED_MIN_WIDTH, appmod.COLLAPSED_MIN_HEIGHT))
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            root.update(); time.sleep(0.01)
+        assert root.winfo_width() <= appmod.COLLAPSED_MIN_WIDTH + 20, root.winfo_width()
+        assert application._topbar_level == 1, application._topbar_level
+        application._expand_plot()
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            root.update(); time.sleep(0.01)
+        assert not application._plot_collapsed
 
         application._on_close()
         application = None
